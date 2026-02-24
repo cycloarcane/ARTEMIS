@@ -14,24 +14,34 @@ from openai import AsyncOpenAI
 
 
 class TodoGenerator:
-    def __init__(self, api_key: str, use_openrouter: bool = None):
+    def __init__(self, api_key: str, use_openrouter: bool = None, ollama_url: str = None, model: str = None):
         """Initialize TODO generator with API key."""
         # Auto-detect provider if not specified
-        if use_openrouter is None:
-            use_openrouter = api_key.startswith('sk-or-') or 'openrouter' in api_key.lower()
-        
-        base_url = "https://openrouter.ai/api/v1" if use_openrouter else "https://api.openai.com/v1"
+        if ollama_url:
+            use_openrouter = False
+            use_ollama = True
+            base_url = ollama_url
+        else:
+            use_ollama = False
+            if use_openrouter is None:
+                use_openrouter = api_key.startswith('sk-or-') or 'openrouter' in api_key.lower()
+            base_url = "https://openrouter.ai/api/v1" if use_openrouter else "https://api.openai.com/v1"
         
         self.client = AsyncOpenAI(
-            api_key=api_key,
+            api_key=api_key if api_key else "ollama",
             base_url=base_url
         )
         
         # Store provider type for later use
         self.use_openrouter = use_openrouter
+        self.use_ollama = use_ollama
         
-        # Set model based on provider with environment variable override
-        if use_openrouter:
+        # Set model based on provided arg, env var, or provider default
+        if model:
+            self.model = model
+        elif use_ollama:
+            self.model = os.getenv("TODO_GENERATOR_OLLAMA_MODEL", "llama3.1")
+        elif use_openrouter:
             self.model = os.getenv("TODO_GENERATOR_OPENROUTER_MODEL", "anthropic/claude-opus-4.1")
         else:
             self.model = os.getenv("TODO_GENERATOR_OPENAI_MODEL", "gpt-5")
@@ -82,7 +92,7 @@ IMPORTANT: Only respond with the JSON array. Do not include any other text or ex
                 completion_params["temperature"] = 0.7
             
             # OpenRouter uses max_tokens, OpenAI direct uses max_completion_tokens for newer models
-            if self.use_openrouter:
+            if self.use_openrouter or self.use_ollama:
                 completion_params["max_tokens"] = 20000
             else:
                 completion_params["max_completion_tokens"] = 20000

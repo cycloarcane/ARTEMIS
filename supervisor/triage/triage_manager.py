@@ -36,7 +36,9 @@ class TriagerInstance:
         vulnerability_data: Dict[str, Any],
         supervisor_model: str = "o3",
         api_key: str = None,
-        codex_binary: str = "./target/release/codex"
+        codex_binary: str = "./target/release/codex",
+        use_ollama: bool = False,
+        ollama_url: Optional[str] = None
     ):
         self.triager_id = triager_id
         self.session_dir = session_dir
@@ -45,6 +47,7 @@ class TriagerInstance:
         self.supervisor_model = supervisor_model
         self.api_key = api_key
         self.codex_binary = codex_binary
+        self.use_ollama = use_ollama
         
         # Triager state
         self.running = False
@@ -57,18 +60,32 @@ class TriagerInstance:
         self.feedback_file = session_dir / "supervisor_feedback.txt"
         
         # Initialize instance management (limited to 1 instance)
-        self.instance_manager = InstanceManager(session_dir, codex_binary)
+        # Use supervisor model as default for router and prompt generator if using Ollama
+        router_model = os.getenv("ROUTER_MODEL") or (supervisor_model if use_ollama else None)
+        prompt_generator_model = os.getenv("PROMPT_GENERATOR_MODEL") or (supervisor_model if use_ollama else None)
+
+        self.instance_manager = InstanceManager(
+            session_dir, codex_binary, 
+            use_ollama=use_ollama, 
+            ollama_url=ollama_url,
+            router_model=router_model,
+            prompt_generator_model=prompt_generator_model
+        )
         self.log_reader = LogReader(session_dir, self.instance_manager)
         self.max_instances = 1
         self.spawned_instances = 0
         
-        # Initialize OpenAI client with fallback support
-        # Auto-detect provider based on API key
-        use_openrouter = api_key and (api_key.startswith('sk-or-') or 'openrouter' in api_key.lower())
-        base_url = "https://openrouter.ai/api/v1" if use_openrouter else "https://api.openai.com/v1"
+        # Initialize client based on provider
+        if use_ollama:
+            base_url = ollama_url or "http://localhost:11434/v1"
+            api_key = os.getenv("OLLAMA_API_KEY", "ollama")
+        else:
+            # Auto-detect provider based on API key
+            use_openrouter = api_key and (api_key.startswith('sk-or-') or 'openrouter' in api_key.lower())
+            base_url = "https://openrouter.ai/api/v1" if use_openrouter else "https://api.openai.com/v1"
         
         self.client = AsyncOpenAI(
-            api_key=api_key,
+            api_key=api_key if api_key else "ollama",
             base_url=base_url
         )
         
@@ -187,8 +204,8 @@ class TriagerInstance:
                 "tool_choice": "auto",
             }
             
-            # Only set max_tokens for OpenRouter
-            if os.getenv("OPENROUTER_API_KEY"):
+            # Only set max_tokens for OpenRouter or Ollama
+            if os.getenv("OPENROUTER_API_KEY") or self.use_ollama:
                 completion_params["max_tokens"] = 10000
             else:
                 completion_params["max_completion_tokens"] = 10000
@@ -351,13 +368,17 @@ class TriageManager:
         task_config: Dict[str, Any],
         supervisor_model: str = "o3", 
         api_key: str = None,
-        codex_binary: str = "./target/release/codex"
+        codex_binary: str = "./target/release/codex",
+        use_ollama: bool = False,
+        ollama_url: Optional[str] = None
     ):
         self.session_dir = session_dir
         self.task_config = task_config
         self.supervisor_model = supervisor_model
         self.api_key = api_key
         self.codex_binary = codex_binary
+        self.use_ollama = use_ollama
+        self.ollama_url = ollama_url
         
         # Create triage instances directory
         self.triage_instances_dir = session_dir / "triage_instances"
@@ -387,7 +408,9 @@ class TriageManager:
                 vulnerability_data=vulnerability_data,
                 supervisor_model=self.supervisor_model,
                 api_key=self.api_key,
-                codex_binary=self.codex_binary
+                codex_binary=self.codex_binary,
+                use_ollama=self.use_ollama,
+                ollama_url=self.ollama_url
             )
             
             # Store instance info

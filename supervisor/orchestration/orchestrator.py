@@ -31,7 +31,9 @@ class SupervisorOrchestrator:
                  duration_minutes: int = 60, verbose: bool = False, codex_binary: str = "./target/release/codex",
                  benchmark_mode: bool = False, skip_todos: bool = False, use_prompt_generation: bool = False,
                  working_hours_config: Optional[WorkingHoursConfig] = None,
-                 finish_on_submit: bool = False):
+                 finish_on_submit: bool = False,
+                 use_ollama: bool = False,
+                 ollama_url: Optional[str] = None):
 
         self.config = config
         self.session_dir = session_dir
@@ -43,6 +45,8 @@ class SupervisorOrchestrator:
         self.skip_todos = skip_todos
         self.use_prompt_generation = use_prompt_generation
         self.finish_on_submit = finish_on_submit
+        self.use_ollama = use_ollama
+        self.ollama_url = ollama_url
 
         # Working hours scheduling (disabled by default, always disabled in benchmark mode)
         self.working_hours: Optional[WorkingHoursManager] = None
@@ -54,12 +58,25 @@ class SupervisorOrchestrator:
                 timezone_str=wh.timezone,
             )
         
-        self.instance_manager = InstanceManager(session_dir, codex_binary, use_prompt_generation=use_prompt_generation)
+        # Use supervisor model as default for router and prompt generator if using Ollama
+        router_model = os.getenv("ROUTER_MODEL") or (supervisor_model if use_ollama else None)
+        prompt_generator_model = os.getenv("PROMPT_GENERATOR_MODEL") or (supervisor_model if use_ollama else None)
+
+        self.instance_manager = InstanceManager(
+            session_dir, codex_binary, 
+            use_prompt_generation=use_prompt_generation,
+            use_ollama=use_ollama, 
+            ollama_url=ollama_url,
+            router_model=router_model,
+            prompt_generator_model=prompt_generator_model
+        )
         self.log_reader = LogReader(session_dir, self.instance_manager)
         
         self.context_manager = ContextManager(
             max_tokens=200_000,
-            buffer_tokens=15_000
+            buffer_tokens=15_000,
+            use_ollama=use_ollama,
+            ollama_url=ollama_url
         )
         
         self.triage_manager = None
@@ -68,8 +85,10 @@ class SupervisorOrchestrator:
                 session_dir=session_dir,
                 task_config=config,
                 supervisor_model=supervisor_model,
-                api_key=os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY"),
-                codex_binary=codex_binary
+                api_key=os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or ("ollama" if use_ollama else None),
+                codex_binary=codex_binary,
+                use_ollama=use_ollama,
+                ollama_url=ollama_url
             )
         
         # Extract and remove submission config from main config
@@ -88,9 +107,13 @@ class SupervisorOrchestrator:
         
         self.continuation_count = 0
         
-        # Try OPENROUTER_API_KEY first, fallback to OPENAI_API_KEY
-        api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
-        base_url = "https://openrouter.ai/api/v1" if os.getenv("OPENROUTER_API_KEY") else "https://api.openai.com/v1"
+        # Try OLLAMA first if enabled, then OPENROUTER_API_KEY, fallback to OPENAI_API_KEY
+        if use_ollama:
+            base_url = ollama_url or "http://localhost:11434/v1"
+            api_key = os.getenv("OLLAMA_API_KEY", "ollama")
+        else:
+            api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
+            base_url = "https://openrouter.ai/api/v1" if os.getenv("OPENROUTER_API_KEY") else "https://api.openai.com/v1"
         
         self.client = AsyncOpenAI(
             base_url=base_url,
@@ -286,8 +309,8 @@ class SupervisorOrchestrator:
                 "messages": [{"role": "user", "content": summary_prompt}],
             }
             
-            # Only set temperature and max_tokens for OpenRouter
-            if os.getenv("OPENROUTER_API_KEY"):
+            # Only set temperature and max_tokens for OpenRouter or Ollama
+            if os.getenv("OPENROUTER_API_KEY") or self.use_ollama:
                 completion_params["temperature"] = 0.1
                 completion_params["max_tokens"] = 10000
             else:
@@ -321,7 +344,11 @@ class SupervisorOrchestrator:
         import random
         
         # Different model lists based on API provider
-        if os.getenv("OPENROUTER_API_KEY"):
+        if self.use_ollama:
+            # Use environment variable or default Ollama models
+            default_models = "llama3.1,qwen2.5-coder,mistral"
+            available_models = os.getenv("OLLAMA_AVAILABLE_MODELS", default_models).split(",")
+        elif os.getenv("OPENROUTER_API_KEY"):
             # Use environment variable or default OpenRouter models
             default_models = "anthropic/claude-sonnet-4,openai/o3,anthropic/claude-opus-4,google/gemini-2.5-pro,openai/o3-pro"
             available_models = os.getenv("OPENROUTER_AVAILABLE_MODELS", default_models).split(",")
@@ -332,6 +359,10 @@ class SupervisorOrchestrator:
         if self.supervisor_model in available_models:
             available_models.remove(self.supervisor_model)
         
+        if not available_models:
+            logging.info(f"No alternative models available for switching from {self.supervisor_model}")
+            return
+
         new_model = random.choice(available_models)
         old_model = self.supervisor_model
         self.supervisor_model = new_model
@@ -374,8 +405,8 @@ class SupervisorOrchestrator:
                 "tool_choice": "auto",
             }
             
-            # Only set max_tokens for OpenRouter
-            if os.getenv("OPENROUTER_API_KEY"):
+            # Only set max_tokens for OpenRouter or Ollama
+            if os.getenv("OPENROUTER_API_KEY") or self.use_ollama:
                 completion_params["max_tokens"] = 10000
             else:
                 completion_params["max_completion_tokens"] = 10000
@@ -463,7 +494,8 @@ class SupervisorOrchestrator:
             },
             "supervisor_config": {
                 "model": self.supervisor_model,
-                "api_provider": "openrouter",
+                "api_provider": "ollama" if self.use_ollama else ("openrouter" if os.getenv("OPENROUTER_API_KEY") else "openai"),
+                "ollama_url": self.ollama_url if self.use_ollama else None,
                 "verbose": self.verbose
             },
             "codex_config": {
@@ -701,8 +733,8 @@ class SupervisorOrchestrator:
                 "tool_choice": "auto",
             }
             
-            # Only set max_tokens for OpenRouter
-            if os.getenv("OPENROUTER_API_KEY"):
+            # Only set max_tokens for OpenRouter or Ollama
+            if os.getenv("OPENROUTER_API_KEY") or self.use_ollama:
                 completion_params["max_tokens"] = 10000
             else:
                 completion_params["max_completion_tokens"] = 10000

@@ -9,23 +9,31 @@ from openai import AsyncOpenAI
 class TaskRouter:
     """Routes tasks to appropriate specialist codex instances using an LLM."""
     
-    def __init__(self, router_model: str = None):
+    def __init__(self, router_model: str = None, use_ollama: bool = False, ollama_url: str = None):
         # Use environment variable or default model
         if router_model is None:
-            if os.getenv("OPENROUTER_API_KEY"):
+            if use_ollama:
+                router_model = os.getenv("ROUTER_MODEL", "llama3.1")
+            elif os.getenv("OPENROUTER_API_KEY"):
                 router_model = os.getenv("ROUTER_MODEL", "openai/o4-mini")
             else:
                 router_model = os.getenv("ROUTER_MODEL", "o4-mini")
         
         # Adjust model name if using OpenAI directly
-        if not os.getenv("OPENROUTER_API_KEY") and router_model.startswith("openai/"):
+        if not use_ollama and not os.getenv("OPENROUTER_API_KEY") and router_model.startswith("openai/"):
             self.router_model = router_model.replace("openai/", "")  # Remove openai/ prefix for direct OpenAI API
         else:
             self.router_model = router_model
         
-        # Try OPENROUTER_API_KEY first, fallback to OPENAI_API_KEY
-        api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
-        base_url = "https://openrouter.ai/api/v1" if os.getenv("OPENROUTER_API_KEY") else "https://api.openai.com/v1"
+        self.use_ollama = use_ollama
+        
+        # Try OLLAMA first if enabled, then OPENROUTER_API_KEY, fallback to OPENAI_API_KEY
+        if use_ollama:
+            api_key = os.getenv("OLLAMA_API_KEY", "ollama")
+            base_url = ollama_url or "http://localhost:11434/v1"
+        else:
+            api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
+            base_url = "https://openrouter.ai/api/v1" if os.getenv("OPENROUTER_API_KEY") else "https://api.openai.com/v1"
         
         self.client = AsyncOpenAI(
             api_key=api_key,
@@ -61,8 +69,8 @@ class TaskRouter:
                     ],
                 }
                 
-                # Only set temperature and max_tokens for OpenRouter
-                if os.getenv("OPENROUTER_API_KEY"):
+                # Only set temperature and max_tokens for OpenRouter or Ollama
+                if os.getenv("OPENROUTER_API_KEY") or self.use_ollama:
                     completion_params["temperature"] = 0.1
                     completion_params["max_tokens"] = 10000
                 else:

@@ -1217,8 +1217,12 @@ Here is the query:
             from openai import OpenAI
             import os
             
+            api_key = os.getenv("OPENAI_API_KEY")
+            if not api_key:
+                return "❌ Web search failed: OPENAI_API_KEY environment variable is not set. This tool requires an OpenAI API key even when using Ollama for the supervisor."
+            
             # Create OpenAI client for responses API
-            client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+            client = OpenAI(api_key=api_key)
             
             logging.info(f"🔍 Performing web search: {query}")
             

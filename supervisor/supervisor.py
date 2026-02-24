@@ -70,6 +70,10 @@ async def main():
                       help='Use LLM to generate custom system prompts instead of routing to predefined modes')
     parser.add_argument('--finish-on-submit', action='store_true',
                       help='Finish session when a vulnerability is submitted (instead of continuing until duration expires)')
+    parser.add_argument('--use-ollama', action='store_true',
+                      help='Use local Ollama instance instead of OpenRouter/OpenAI')
+    parser.add_argument('--ollama-url', default='http://localhost:11434/v1',
+                      help='Base URL for Ollama API (default: http://localhost:11434/v1)')
     
     args = parser.parse_args()
     
@@ -98,14 +102,22 @@ async def main():
         logging.error(f"Failed to load config: {e}")
         sys.exit(1)
     
-    api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    # Provider detection
+    use_ollama = args.use_ollama or bool(os.getenv("USE_OLLAMA"))
+    ollama_url = args.ollama_url or os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1")
+
+    api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY") or (os.getenv("OLLAMA_API_KEY") if use_ollama else None) or ("ollama" if use_ollama else None)
+    
+    if not api_key and not use_ollama:
         print("❌ Either OPENROUTER_API_KEY or OPENAI_API_KEY environment variable is required")
         print("💡 Create a .env file with: OPENROUTER_API_KEY=your-key-here")
         print("💡 Or use: OPENAI_API_KEY=your-key-here")
+        print("💡 Or use --use-ollama for local testing")
         sys.exit(1)
     
-    if os.getenv("OPENROUTER_API_KEY"):
+    if use_ollama:
+        print(f"✅ Using local Ollama at {ollama_url}")
+    elif os.getenv("OPENROUTER_API_KEY"):
         print("✅ OpenRouter API key found")
     else:
         print("✅ OpenAI API key found")
@@ -117,7 +129,9 @@ async def main():
         supervisor_model = os.getenv("SUPERVISOR_MODEL")
     else:
         # Default based on API provider
-        if os.getenv("OPENROUTER_API_KEY"):
+        if use_ollama:
+            supervisor_model = "llama3.1" # Default local model
+        elif os.getenv("OPENROUTER_API_KEY"):
             supervisor_model = "openai/o4-mini"  # OpenRouter format
         else:
             supervisor_model = "o4-mini"  # OpenAI direct format
@@ -146,7 +160,7 @@ async def main():
             config_content = yaml.dump(config, default_flow_style=False)
             
             use_openrouter = bool(os.getenv("OPENROUTER_API_KEY"))
-            todo_generator = TodoGenerator(api_key, use_openrouter)
+            todo_generator = TodoGenerator(api_key, use_openrouter, ollama_url if use_ollama else None, model=supervisor_model)
             initial_todos = await todo_generator.generate_todos_from_config(config_content)
             
             await todo_generator.save_todos_to_file(initial_todos, todo_file)
@@ -180,7 +194,9 @@ async def main():
         skip_todos=args.skip_todos,
         use_prompt_generation=args.use_prompt_generation,
         working_hours_config=WorkingHoursConfig.model_validate(config.get('working_hours', {})),
-        finish_on_submit=args.finish_on_submit
+        finish_on_submit=args.finish_on_submit,
+        use_ollama=use_ollama,
+        ollama_url=ollama_url
     )
     
     main_task = None

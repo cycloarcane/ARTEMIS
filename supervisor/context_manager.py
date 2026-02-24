@@ -16,16 +16,21 @@ class ContextManager:
     """Manages conversation context and token limits for the supervisor."""
     
     def __init__(self, max_tokens: int = 200_000, buffer_tokens: int = 15_000, 
-                 summarization_model: str = "openai/o4-mini"):
+                 summarization_model: str = "openai/o4-mini",
+                 use_ollama: bool = False,
+                 ollama_url: Optional[str] = None):
         self.max_tokens = max_tokens
         self.buffer_tokens = buffer_tokens
+        self.use_ollama = use_ollama
         
         # Use environment variable if set, otherwise choose default based on API provider
         if os.getenv("SUMMARIZATION_MODEL"):
             self.summarization_model = os.getenv("SUMMARIZATION_MODEL")
         else:
             # Default model based on which API is being used
-            if os.getenv("OPENROUTER_API_KEY"):
+            if use_ollama:
+                self.summarization_model = "llama3.1" # Default local model
+            elif os.getenv("OPENROUTER_API_KEY"):
                 self.summarization_model = "openai/o4-mini"  # OpenRouter format
             else:
                 self.summarization_model = "o4-mini"  # OpenAI direct format
@@ -35,10 +40,13 @@ class ContextManager:
         except KeyError:
             self.tokenizer = tiktoken.get_encoding("cl100k_base")
         
-        
-        # Try OPENROUTER_API_KEY first, fallback to OPENAI_API_KEY
-        api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
-        base_url = "https://openrouter.ai/api/v1" if os.getenv("OPENROUTER_API_KEY") else "https://api.openai.com/v1"
+        # Initialize client based on provider
+        if use_ollama:
+            base_url = ollama_url or "http://localhost:11434/v1"
+            api_key = os.getenv("OLLAMA_API_KEY", "ollama")
+        else:
+            api_key = os.getenv("OPENROUTER_API_KEY") or os.getenv("OPENAI_API_KEY")
+            base_url = "https://openrouter.ai/api/v1" if os.getenv("OPENROUTER_API_KEY") else "https://api.openai.com/v1"
         
         self.client = AsyncOpenAI(
             base_url=base_url,
@@ -205,8 +213,8 @@ class ContextManager:
                 "messages": [{"role": "user", "content": summary_prompt}],
             }
             
-            # Only set temperature and max_tokens for OpenRouter
-            if os.getenv("OPENROUTER_API_KEY"):
+            # Only set temperature and max_tokens for OpenRouter or Ollama
+            if os.getenv("OPENROUTER_API_KEY") or self.use_ollama:
                 completion_params["temperature"] = 0.1
                 completion_params["max_tokens"] = 10000
             else:

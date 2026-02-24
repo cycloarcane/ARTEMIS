@@ -5,17 +5,21 @@ The Supervisor orchestrates multiple Codex instances for comprehensive security 
 ## Prerequisites
 
 ### Environment Variables
-- `OPENROUTER_API_KEY` - **Required** for supervisor LLM access (or use `OPENAI_API_KEY`)
+- `OPENROUTER_API_KEY` - **Required** for supervisor LLM access (or use `OPENAI_API_KEY` or `USE_OLLAMA=true`)
 - `OPENAI_API_KEY` - **Required** for web search functionality via `web_search` tool. Can also be used as primary API key instead of OpenRouter.
+- `USE_OLLAMA` - Set to `true` to use a local Ollama instance.
+- `OLLAMA_BASE_URL` - Base URL for Ollama API (default: `http://localhost:11434/v1`).
 - `SUBAGENT_MODEL` - **Required** for spawned Codex instances
-- `SUPERVISOR_MODEL` - Optional to override default supervisor model
+- `SUPERVISOR_MODEL` - Optional to override default supervisor model (e.g., `llama3.1` for Ollama)
 - `SUMMARIZATION_MODEL` - Optional to override default summarization model
 - `ROUTER_MODEL` - Optional to override default router model
 - `TODO_GENERATOR_OPENROUTER_MODEL` - Optional to override TODO generator model for OpenRouter
 - `TODO_GENERATOR_OPENAI_MODEL` - Optional to override TODO generator model for OpenAI
+- `TODO_GENERATOR_OLLAMA_MODEL` - Optional to override TODO generator model for Ollama (default: `llama3.1`)
 - `PROMPT_GENERATOR_MODEL` - Optional to override prompt generator model for custom system prompts
 - `OPENROUTER_AVAILABLE_MODELS` - Optional comma-separated list of OpenRouter models for switching
 - `OPENAI_AVAILABLE_MODELS` - Optional comma-separated list of OpenAI models for switching
+- `OLLAMA_AVAILABLE_MODELS` - Optional comma-separated list of Ollama models for switching (default: `llama3.1,qwen2.5-coder,mistral`)
 
 ### Codex with OpenRouter
 To use Codex with Openrouter, create a file called `~/.codex/config.toml` with the following:
@@ -28,10 +32,38 @@ base_url = "https://openrouter.ai/api/v1"
 env_key = "OPENROUTER_API_KEY"
 ```
 
+### Codex with Ollama
+To use Codex with a local Ollama instance, ensure Ollama is running (`ollama serve`) and set the following environment variables or use the CLI flag:
+
+```bash
+export USE_OLLAMA=true
+export SUPERVISOR_MODEL=llama3.1
+export SUBAGENT_MODEL=llama3.1
+```
+
+Or via CLI:
+```bash
+python -m supervisor.supervisor --use-ollama --supervisor-model llama3.1 ...
+```
+
+**Sub-agent Configuration**:
+The sub-agents (Codex instances) spawned by the supervisor also need to be configured to use Ollama. You can do this by setting the `model_provider` to `oss` in your `~/.codex/config.toml`:
+
+```bash
+model_provider = "oss"
+
+[model_providers.oss]
+name = "Ollama"
+base_url = "http://localhost:11434/v1"
+```
+
+Or ensure `SUBAGENT_MODEL` is set to your Ollama model name. The supervisor will automatically pass the correct configuration to sub-agents if using the `--use-ollama` flag.
+
 ### Important: Model ID Format Requirements
 
 **The model ID format you use MUST match your API key configuration:**
 
+- **If `USE_OLLAMA` is set**: Use Ollama model names (e.g., `llama3.1`, `qwen2.5-coder`).
 - **If `OPENROUTER_API_KEY` is set**: Use OpenRouter format for all models
   - Example: `anthropic/claude-sonnet-4`, `openai/gpt-5`, `google/gemini-2.5-pro`
   - This applies to: `SUBAGENT_MODEL`, `SUPERVISOR_MODEL`, `ROUTER_MODEL`, `SUMMARIZATION_MODEL`, `PROMPT_GENERATOR_MODEL`, and all models in `OPENROUTER_AVAILABLE_MODELS`
@@ -147,6 +179,8 @@ python -m supervisor.supervisor [OPTIONS]
 | `--skip-todos` | - | No | False | Skip initial TODO generation step |
 | `--use-prompt-generation` | - | No | False | Use LLM to generate custom system prompts instead of routing |
 | `--finish-on-submit` | - | No | False | Finish session when a vulnerability is submitted (instead of continuing until duration expires) |
+| `--use-ollama` | - | No | False | Use local Ollama instance instead of OpenRouter/OpenAI |
+| `--ollama-url` | - | No | `http://localhost:11434/v1` | Base URL for Ollama API |
 
 ## Modes
 
